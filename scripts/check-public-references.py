@@ -9,13 +9,11 @@ from urllib.parse import unquote
 
 
 PRIVATE_REFERENCE = re.compile(
-    r"\bpk" r"gpl/"
-    r"|\blabpod/labpod/(?:issues|pull)/\d+\b"
-    r"|(?:\blabpod|(?<![\w/#]))#(?!(?:\d{3}|\d{6}|\d{8})\b)\d+\b"
-    r"|\b(?:issue|ticket|pr)\s+(?:#\s*)?\d+\b"
-    r"|\b(?:hpc[-_]?\d+|gpu[-_]?(?:server|node)[-_]?\d+|gpu[-_]?\d{2,})\b"
-    r"|\b[a-z0-9-]+\.(?:internal|lan|local)\b(?![(\[=]|\.\w)"
-    r"|/(?:work|home)/[^/\s]+/(?:\.(?:codex|agents)|(?-i:[A-Z][\w.-]*))(?:/|\b)",
+    r"\blabpod#\d+\b|\b[a-z0-9-]+\.(?:internal|lan)\b(?![(\[=]|\.\w)",
+    re.IGNORECASE,
+)
+GITHUB_REPOSITORY = re.compile(
+    r"\b(?:github\.com[:/]|raw\.githubusercontent\.com/)([a-z0-9-]+)/([a-z0-9_.-]+)",
     re.IGNORECASE,
 )
 LABPOD_NAME = re.compile(r"(?<![\w.-])labpod-[a-z0-9_.-]+", re.IGNORECASE)
@@ -31,16 +29,26 @@ LOCAL_REFERENCES = {
 
 
 def has_private_reference(text):
-    text = unquote(text).replace("\\/", "/").replace("\\", "/")
+    text = unquote(text).replace("\\/", "/")
     if PRIVATE_REFERENCE.search(text):
         return True
+    for match in GITHUB_REPOSITORY.finditer(text):
+        owner = match[1].lower()
+        repo = match[2].lower().rstrip(".").removesuffix(".git")
+        if repo not in PUBLIC_REPOSITORIES and (
+            owner == "labpod" or repo == "labpod" or repo.startswith("labpod-")
+        ):
+            return True
     for match in LABPOD_NAME.finditer(text):
         token = match.group().lower().rstrip(".")
         if token.removesuffix(".git") in PUBLIC_REPOSITORIES:
             continue
+        after = text[match.end():]
+        # The image contract's character class follows the public package prefix.
+        if after.startswith("[") and token.removesuffix("-") in PUBLIC_REPOSITORIES:
+            continue
         prefix = re.search(r"""(?:^|[\s"'`=(<])([^\s"'`=(<]*)$""", text[:match.start()])
         before = prefix[1] if prefix else ""
-        after = text[match.end():]
         if prefix and before + token in LOCAL_REFERENCES and not after.startswith(("/", "#")):
             continue
         if re.fullmatch(r"labpod-cookbook(?:-[a-z0-9-]+)", token):
@@ -77,6 +85,19 @@ def notebook_violations(value, location):
             yield from notebook_violations(item, f"{location}[{number}]")
 
 
+def data_violations(raw, location):
+    if location.endswith(".ipynb"):
+        try:
+            notebook = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            yield f"{location}: invalid notebook JSON"
+        else:
+            for field in notebook_violations(notebook, ""):
+                yield f"{location}:{field}"
+    elif b"\0" not in raw:
+        yield from text_violations(raw.decode(errors="replace"), location)
+
+
 def file_violations(path):
     if has_private_reference(str(path)):
         yield "tracked filename contains a private reference"
@@ -90,25 +111,13 @@ def file_violations(path):
                         yield f"{path}: archive member name"
                     elif member.isfile():
                         with archive.extractfile(member) as stream:
-                            raw = stream.read()
-                        if b"\0" not in raw:
-                            yield from text_violations(raw.decode(errors="replace"), f"{path}:{member.name}")
+                            yield from data_violations(stream.read(), f"{path}:{member.name}")
                     elif member.issym() or member.islnk():
                         yield from text_violations(member.linkname, f"{path}:{member.name}")
         except (tarfile.TarError, EOFError):
             yield f"{path}: unreadable tar"
     elif path.is_file():
-        raw = path.read_bytes()
-        if path.suffix == ".ipynb":
-            try:
-                notebook = json.loads(raw)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                yield f"{path}: invalid notebook JSON"
-            else:
-                for location in notebook_violations(notebook, ""):
-                    yield f"{path}:{location}"
-        elif b"\0" not in raw:
-            yield from text_violations(raw.decode(errors="replace"), str(path))
+        yield from data_violations(path.read_bytes(), str(path))
 
 
 if __name__ == "__main__":

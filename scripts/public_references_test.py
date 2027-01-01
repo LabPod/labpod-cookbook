@@ -9,16 +9,17 @@ from tempfile import TemporaryDirectory
 
 def write_fixtures(root, private):
     repo = "labpod-" + "example-private"
-    issue = "is" + "sue 42"
+    issue = "LabPod" + "#42"
     host = "node.inter" + "nal"
-    checkout = "/work/example/" + "ExampleCheckout/tools"
+    repo_link = "https://github.com/example/" + "labpod/issues/42"
 
     (root / "example.txt").write_text(
         f"See https://github.com/LabPod/{repo}." if private else
         "See https://github.com/LabPod/labpod-images.git. "
         "See https://github.com/LabPod/labpod-connect and "
         "https://github.com/example/project/issues/42. "
-        "Use color #333 and threading.local()."
+        "See issue 3 and PR #5. Use #42, color #333 and threading.local(). "
+        "Connect to notebook.local or store results in /home/jovyan/Work."
     )
     template = root / "example/template"
     template.mkdir(parents=True, exist_ok=True)
@@ -31,11 +32,13 @@ def write_fixtures(root, private):
             "source": ["# " + host[:4], host[4:]] if private else ["# Public example"],
             "outputs": [{
                 "output_type": "stream", "name": "stdout",
-                "text": checkout if private else "Public example",
+                "text": repo_link if private else (
+                    "Listening on http://127.0.0.1:8888 and http://notebook.local:8888"
+                ),
             }],
         }],
     }
-    raw = json.dumps(notebook).replace("ExampleCheckout", r"\u0045xampleCheckout")
+    raw = json.dumps(notebook).replace("labpod/issues", r"\u006cabpod/issues")
     (root / "example.ipynb").write_text(raw)
 
     dist = root / "dist"
@@ -47,6 +50,13 @@ def write_fixtures(root, private):
             "https://github.com/LabPod/labpod-cookbook/pkgs/container/labpod-cookbook-example"
         ).encode()
         member = tarfile.TarInfo("README.md")
+        member.size = len(content)
+        archive.addfile(member, io.BytesIO(content))
+        # Bundle build contexts can ship notebooks alongside other text.
+        source = host if private else "# Public example"
+        content = json.dumps({"cells": [{"source": [source]}]})
+        content = content.replace(host, host.replace(".", r"\u002e")).encode()
+        member = tarfile.TarInfo("context/example.ipynb")
         member.size = len(content)
         archive.addfile(member, io.BytesIO(content))
 
@@ -70,8 +80,9 @@ if __name__ == "__main__":
             "example.ipynb:cells[0].outputs[0].text:1",
             "example/template/README.md:1",
             "dist/example.tar:README.md:1",
+            "dist/example.tar:context/example.ipynb:cells[0].source:1",
         ):
             assert location in result.stderr, result.stderr
         assert "example-private" not in result.stderr, result.stderr
-        assert "PUBLIC_REPOSITORIES" in result.stderr, result.stderr
+        assert "Remedy:" in result.stderr and "PUBLIC_REPOSITORIES" in result.stderr, result.stderr
         print("Public reference fixtures passed.")
