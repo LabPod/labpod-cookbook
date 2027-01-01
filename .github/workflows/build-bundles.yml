@@ -10,30 +10,30 @@ on:
       - "scripts/build-index.py"
       - "index.json"
       - ".github/workflows/build-bundles.yml"
-  pull_request:
-    paths:
-      - "**/*.ipynb"
-      - "*/template/**"
-      - "scripts/build-bundle.sh"
-      - "scripts/build-index.py"
-      - "index.json"
-      - ".github/workflows/build-bundles.yml"
+  pull_request: {}
   workflow_dispatch: {}
 
-# This workflow commits dist/ and index.json, which are in its own push paths,
-# so the loop is broken by content rather than by path: both are generated
-# deterministically from the tree, so a rerun regenerates identical bytes, the
-# commit step's `git diff --cached --quiet` finds nothing to commit, and no
-# push happens. The `[skip ci]` marker on the commit is the second stop.
+# The generated index is also a push path. An identical rebuild has nothing
+# to commit, and a generated commit carries [skip ci].
 jobs:
-  build:
+  check:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Validate notebook cell IDs
+      - &public_references
+        name: Check public references before rebuilding tars
+        run: |
+          python3 scripts/check-public-references.py
+          python3 scripts/public_references_test.py
+
+      - &notebook_ids
+        name: Validate notebook cell IDs
         run: |
           set -euo pipefail
           mapfile -d '' notebooks < <(find . -path './.git' -prune -o -name '*.ipynb' -print0)
@@ -53,7 +53,8 @@ jobs:
             fi
           done
 
-      - name: Build every cookbook's bundle tar
+      - &build_tars
+        name: Build every cookbook's bundle tar
         run: |
           set -euo pipefail
           for dir in */; do
@@ -64,7 +65,8 @@ jobs:
             fi
           done
 
-      - name: Sanity-check each tar
+      - &check_tars
+        name: Sanity-check each tar
         run: |
           set -euo pipefail
           max_bytes=$((1024 * 1024))
@@ -115,24 +117,33 @@ jobs:
       # unfailable, including for a hand-edited index that points at another
       # image entirely.
       - name: Verify the committed index
-        if: github.event_name != 'push'
         run: |
           set -euo pipefail
           python3 scripts/build-index.py --check
           python3 -m unittest tests.test_index -v
 
+  build:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - *public_references
+      - *notebook_ids
+      - *build_tars
+      - *check_tars
+
       # On main the tars above may legitimately have changed, which makes the
       # committed index stale by construction; regenerate and let the commit
       # step below carry both. The test runs after, against what will ship.
       - name: Regenerate index.json
-        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           python3 scripts/build-index.py
           python3 -m unittest tests.test_index -v
 
       - name: Commit updated tars and index
-        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -141,6 +152,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "no changes"
           else
+            python3 scripts/check-public-references.py
             git commit -m "chore: rebuild bundle tars and index [skip ci]"
             git push
           fi
