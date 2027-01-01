@@ -14,7 +14,7 @@ MATLAB = "matlab-deep-learning"
 CUDA_COOKBOOKS = {"huggingface", "pytorch-scientific-ml"}
 CUDA_LINES = {"cu121", "cu126", "cu129"}
 REF_PATTERN = re.compile(
-    r"^ghcr\.io/labpod/labpod-cookbook-[a-z0-9-]+:v[0-9]+-(?:cpu|cu12[169])$"
+    r"^ghcr\.io/labpod/labpod-cookbook(?:-[a-z0-9-]+):v[0-9]+-(?:cpu|cu12[169])$"
 )
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
