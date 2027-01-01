@@ -11,10 +11,10 @@ from urllib.parse import unquote
 PRIVATE_REFERENCE = re.compile(
     r"\bpk" r"gpl/"
     r"|\blabpod/labpod/(?:issues|pull)/\d+\b"
-    r"|(?:\blabpod|(?<![\w/#]))#\d+\b"
+    r"|(?:\blabpod|(?<![\w/#]))#(?!(?:\d{3}|\d{6}|\d{8})\b)\d+\b"
     r"|\b(?:issue|ticket|pr)\s+(?:#\s*)?\d+\b"
     r"|\b(?:hpc[-_]?\d+|gpu[-_]?(?:server|node)[-_]?\d+|gpu[-_]?\d{2,})\b"
-    r"|\b[a-z0-9-]+\.(?:internal|lan|local)\b"
+    r"|\b[a-z0-9-]+\.(?:internal|lan|local)\b(?![(\[=]|\.\w)"
     r"|/(?:work|home)/[^/\s]+/(?:\.(?:codex|agents)|(?-i:[A-Z][\w.-]*))(?:/|\b)",
     re.IGNORECASE,
 )
@@ -120,4 +120,10 @@ if __name__ == "__main__":
     ]
     for location in violations:
         print(f"Public reference check failed at {location!r}", file=sys.stderr)
+    if violations:
+        print(
+            "Remedy: reword or remove the reference. A legitimate public name goes in "
+            "PUBLIC_REPOSITORIES or LOCAL_REFERENCES in scripts/check-public-references.py.",
+            file=sys.stderr,
+        )
     sys.exit(bool(violations))

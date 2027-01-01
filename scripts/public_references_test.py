@@ -17,7 +17,8 @@ def write_fixtures(root, private):
         f"See https://github.com/LabPod/{repo}." if private else
         "See https://github.com/LabPod/labpod-images.git. "
         "See https://github.com/LabPod/labpod-connect and "
-        "https://github.com/example/project/issues/42."
+        "https://github.com/example/project/issues/42. "
+        "Use color #333 and threading.local()."
     )
     template = root / "example/template"
     template.mkdir(parents=True, exist_ok=True)
@@ -72,4 +73,5 @@ if __name__ == "__main__":
         ):
             assert location in result.stderr, result.stderr
         assert "example-private" not in result.stderr, result.stderr
+        assert "PUBLIC_REPOSITORIES" in result.stderr, result.stderr
         print("Public reference fixtures passed.")
